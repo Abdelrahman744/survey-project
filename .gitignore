@@ -8,5 +8,3 @@ __pycache__/
 .idea/
 .vscode/
 ~$*
-.build/
-slide-test.png
