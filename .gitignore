@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.env
+.env.*
+.streamlit/secrets.toml
+.idea/
+.vscode/
+~$*
+.build/
+slide-test.png
