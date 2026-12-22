@@ -1,12 +1,8 @@
 # Stack Overflow Developer Survey 2026 - Data Analysis Platform
 
 ## Run the app
-Open a terminal in `so_survey_project` and run these commands.
 
-```sh
-pip install -r requirements.txt
-streamlit run app.py
-```
+Follow the [setup instructions](../README.md#run-the-app) for your operating system.
 
 The app opens with `original_data.csv`. Upload a CSV or XLSX file in the sidebar to use your own data. For Excel, choose the sheet.
 
@@ -26,17 +22,19 @@ The two bonus features are the automatic data quality report and PDF export. Bot
 
 For a quick example, use the survey sample, choose **Bar chart** in section 5, select **Age** and keep **Count of rows**. Switch to **Country** to see how the chart changes.
 
-The chart choices are histogram, bar, pie, box, scatter, line and correlation heatmap. Scatter plots and heatmaps need at least two numeric columns. You can convert numeric text in section 3. Charts update when the options change and use static Matplotlib images.
+The chart choices are histogram, bar, pie, box, scatter, line and correlation heatmap. Scatter plots and heatmaps need at least two numeric columns. You can convert numeric text in section 3. All charts update as you change the controls. Hover over scatter points to see their values. PNG downloads use Matplotlib.
 
 ## Survey notebooks
 
 Run `jupyter notebook` in the project folder and open notebooks 1 through 4 in order. Run each from top to bottom. The first three save CSV files. The app runs independently of these notebooks.
 
 ## Files
+
 | File | What it does |
 |---|---|
 | `app.py` | The single-page Streamlit app |
-| `1_data_cleaning.ipynb` | `original_data.csv` -> `data_cleaned.csv` (the mistakes of this survey) |
-| `2_dealWithNa.ipynb` | `data_cleaned.csv` -> `data_filled.csv` (missing values) |
-| `3_categorical.ipynb` | `data_filled.csv` -> `data_encoded.csv` (text -> numbers) |
-| `4_analysis.ipynb` | Answers the 22 questions of the dataset (uses `data_cleaned.csv`) |
+| `report.py` | Builds the text and PDF reports from the same analysis results |
+| `1_data_cleaning.ipynb` | Cleans the original survey and saves `data_cleaned.csv` |
+| `2_dealWithNa.ipynb` | Handles missing answers and saves `data_filled.csv` |
+| `3_categorical.ipynb` | Turns categories into numbers and saves `data_encoded.csv` |
+| `4_analysis.ipynb` | Answers the 22 survey questions using the original and cleaned data |

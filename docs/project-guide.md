@@ -73,6 +73,8 @@ A separate seven-row bike-rental dataset tested the app without source changes. 
 
 The test used label encoding for the plan, one-hot encoding for the station and MinMaxScaler for numeric columns. The two station indicators stayed present when the plan encoding changed. The numeric ranges reached 0 and 1. The cleaned and preprocessed CSV exports matched their Excel equivalents. The app also produced a PNG plot, a text report and a PDF with charts.
 
+The project review repeated the check with a new seven-row air-quality dataset containing station, particle count, temperature and shift. The test covered CSV upload, Excel sheet selection, duplicate removal, median filling, both encoders and both scalers. It verified all seven PNG downloads, reopened the PDF and compared the CSV and Excel exports. A missing shift stayed blank through label encoding.
+
 To repeat the check with another file, record its dimensions and a known missing value first. Compare them with the dashboard, apply a cleaning step, generate a suitable chart and reopen the exported file to verify the result.
 
 ## Short live demonstration

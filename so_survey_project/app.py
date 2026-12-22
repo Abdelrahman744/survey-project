@@ -1,22 +1,22 @@
 from io import BytesIO
 from pathlib import Path
 from textwrap import fill
-from xml.sax.saxutils import escape
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import streamlit as st
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sklearn.preprocessing import LabelEncoder, MinMaxScaler, StandardScaler
+
+from report import build_reports, draw_bars
 
 SAMPLE = Path(__file__).with_name("original_data.csv")
 NUMERIC_OPTIONS = ["Do nothing", "Fill with mean", "Fill with median", "Fill with mode", "Fill with 0", "Drop the rows"]
 TEXT_OPTIONS = ["Do nothing", "Fill with mode", "Fill with 'Unknown'", "Drop the rows"]
+
+
+# Functions used by the app
 
 
 def load_dataset(upload):
@@ -30,7 +30,7 @@ def load_dataset(upload):
     if upload.name.lower().endswith(".xlsx"):
         with pd.ExcelFile(upload) as workbook:
             sheet = st.sidebar.selectbox("Select the sheet", workbook.sheet_names)
-            return workbook.parse(sheet), upload.name
+            return pd.read_excel(workbook, sheet_name=sheet), upload.name
 
     separator = st.sidebar.selectbox("CSV separator", [",", ";", "\t", "|"])
     try:
@@ -93,13 +93,6 @@ def show_result(name, frame, changes):
         st.dataframe(frame.head())
 
 
-def draw_bars(values):
-    labels = [fill(str(name), 32) for name in values.index]
-    plt.barh(range(len(values)), values.values)
-    plt.yticks(range(len(values)), labels)
-    plt.gca().invert_yaxis()
-
-
 def summary_statistics(frame, columns):
     rows = []
     for col in columns:
@@ -110,7 +103,7 @@ def summary_statistics(frame, columns):
 
 
 def strongest_pairs(corr):
-    # Skip the diagonal and mirrored pairs.
+    # List each pair once and skip comparisons of a column with itself.
     rows = []
     for i in range(len(corr.columns)):
         for j in range(i + 1, len(corr.columns)):
@@ -122,6 +115,7 @@ def strongest_pairs(corr):
     return pairs.sort_values("strength", ascending=False).head(10).drop(columns="strength")
 
 
+# Page setup and file upload
 st.set_page_config(page_title="Data Analysis", layout="wide")
 st.title("Data Analysis")
 st.caption("Upload a file in the sidebar or try the survey sample. Scroll down or use the section links.")
@@ -135,6 +129,15 @@ except Exception as error:
     st.stop()
 
 original.columns = original.columns.astype(str)
+if original.columns.has_duplicates:
+    st.error("Column names must be unique. Rename the repeated headers and upload the file again.")
+    st.stop()
+
+# Use blanks in place of infinity so the statistics and charts can handle those values.
+numeric_columns = original.select_dtypes("number").columns
+if original[numeric_columns].isin([np.inf, -np.inf]).any().any():
+    original[numeric_columns] = original[numeric_columns].replace([np.inf, -np.inf], np.nan)
+    st.warning("Infinite numeric values are treated as missing.")
 if original.empty:
     st.error("The file is empty.")
     st.stop()
@@ -159,6 +162,7 @@ st.sidebar.markdown("""
 [7. Export & Download](#export)
 """)
 
+# 1. Show the size and quality of the original data.
 st.header("1. Dashboard", anchor="dashboard")
 st.caption("Overview of the original file")
 original_numeric, original_other = column_groups(original)
@@ -190,12 +194,13 @@ with st.expander("Data quality report"):
     st.write(quality_table)
 
 
-# Fill the explorer after cleaning.
+# 2. Save a spot for the explorer. Fill it once both versions of the data are ready.
 st.divider()
 st.header("2. Data Explorer", anchor="explorer")
 explorer = st.container()
 
 st.divider()
+# 3. Apply the selected cleaning steps to a copy of the file.
 st.header("3. Data Cleaning", anchor="cleaning")
 st.caption("Open a step to change it. Changes apply in order and leave the original file untouched.")
 data = original.copy()
@@ -241,7 +246,7 @@ with st.expander("Clean text and spelling"):
     if st.checkbox("Make the spelling consistent (the most common spelling is used)"):
         for col in case_cols:
             values = data[col].dropna().astype(str)
-            # The most common spelling comes first.
+            # Keep the version that appears most often.
             preferred = {}
             for word in values.value_counts().index:
                 if word.lower() not in preferred:
@@ -266,7 +271,7 @@ with st.expander("Change column types"):
     if convert_cols and st.checkbox("Convert the selected columns"):
         for col in convert_cols:
             if convert_to == "Number":
-                data[col] = pd.to_numeric(data[col], errors="coerce")
+                data[col] = pd.to_numeric(data[col], errors="coerce").replace([np.inf, -np.inf], np.nan)
             elif convert_to == "Text":
                 data[col] = data[col].dropna().astype(str)
             elif convert_to == "Date":
@@ -288,7 +293,7 @@ with st.expander("Find outliers using IQR"):
             "Replace the outliers with NaN", "Cap the outliers (clip to the limits)",
         ])
 
-        # Check every column before dropping any rows.
+        # Find all the rows to remove before changing the row count.
         remove_rows = pd.Series(False, index=data.index)
         for col in outlier_cols:
             q1, q3 = data[col].quantile([0.25, 0.75])
@@ -355,6 +360,7 @@ with st.expander("Handle missing values"):
 
 show_result("Cleaned data", data, cleaning_log)
 
+# Fill the explorer above with the original and cleaned data.
 with explorer:
     stage = st.radio("Which data?", ["Original data", "Cleaned data"], horizontal=True, key="stage_explorer")
     view = original if stage == "Original data" else data
@@ -375,9 +381,10 @@ with explorer:
         if num_cols:
             st.dataframe(view[num_cols].describe())
         if cat_cols:
-            st.dataframe(view[cat_cols].describe())
+            st.dataframe(view[cat_cols].describe().astype(str))
 
 st.divider()
+# 4. Show statistics and compare columns from the chosen data.
 st.header("4. Exploratory Data Analysis", anchor="analysis")
 stage = st.radio("Data for analysis", ["Cleaned data", "Original data"], horizontal=True, key="stage_eda")
 view = data if stage == "Cleaned data" else original
@@ -436,6 +443,7 @@ with st.expander("Correlation"):
 with st.expander("Compare two columns"):
     col_a = st.selectbox("First column", list(view.columns), key="relation_a")
     col_b = st.selectbox("Second column", list(view.columns), index=min(1, view.shape[1] - 1), key="relation_b")
+    # Pick a comparison based on whether each column contains numbers or categories.
     if col_a == col_b:
         st.info("Select two different columns.")
     elif col_a in num_cols and col_b in num_cols:
@@ -459,12 +467,13 @@ with st.expander("Compare two columns"):
 
 
 st.divider()
+# 5. Draw the chart the user picked.
 st.header("5. Visualization", anchor="charts")
 stage = st.radio("Data for the chart", ["Cleaned data", "Original data"], horizontal=True, key="stage_viz")
 view = data if stage == "Cleaned data" else original
 num_cols, cat_cols = column_groups(view)
 
-# Prefer small groups over IDs.
+# Start with a category that has few values so the first chart is easy to read.
 categories = [c for c in cat_cols if 2 <= view[c].nunique() <= 20]
 charts = ["Bar chart", "Histogram", "Pie chart", "Box plot", "Scatter plot", "Line chart", "Correlation heatmap"]
 default_chart = 0 if categories or not num_cols else 1
@@ -490,16 +499,21 @@ elif chart == "Bar chart":
     columns = list(view.columns)
     first = columns.index(categories[0]) if categories else 0
     x_col = st.selectbox("Group by column", columns, index=first)
-    y_choice = st.selectbox("Value to show", ["Count of rows"] + num_cols)
+    value_type = "Count of rows"
+    if num_cols:
+        value_type = st.radio("Bar chart values", ["Count of rows", "Summarize a numeric column"], horizontal=True)
     top_n = st.slider("Bar chart: show the top", 3, 40, 10)
-    if y_choice == "Count of rows":
+    if value_type == "Count of rows":
         values = view[x_col].value_counts().head(top_n)
+        axis_label = "Count of rows"
     else:
+        y_choice = st.selectbox("Numeric column to summarize", num_cols)
         agg = st.selectbox("Bar chart: aggregation", ["mean", "median", "sum", "min", "max"])
-        values = view.groupby(x_col)[y_choice].agg(agg).sort_values(ascending=False).head(top_n)
+        values = view.groupby(x_col, observed=True)[y_choice].agg(agg).sort_values(ascending=False).head(top_n)
+        axis_label = f"{agg.capitalize()} of {y_choice}"
     plt.figure(figsize=(9, max(4, len(values) * 0.6)))
     draw_bars(values)
-    plt.xlabel(y_choice)
+    plt.xlabel(axis_label)
     drawn = True
 
 elif chart == "Pie chart":
@@ -538,15 +552,25 @@ elif chart == "Box plot":
 
 elif chart == "Scatter plot":
     x_col = st.selectbox("Scatter: x column", num_cols)
-    y_col = st.selectbox("Scatter: y column", num_cols, index=1)
+    y_col = st.selectbox("Scatter: y column", [col for col in num_cols if col != x_col])
     small_cats = [c for c in cat_cols if view[c].nunique() <= 10]
     hue = st.selectbox("Color by", [None] + small_cats)
-    sample = view.sample(min(len(view), 5000), random_state=1)
-    if len(view) > 5000:
+    plot_columns = [x_col, y_col]
+    if hue is not None:
+        plot_columns.append(hue)
+    sample = view[plot_columns].dropna()
+    if len(sample) > 5000:
+        sample = sample.sample(5000, random_state=1)
         st.caption("Showing a sample of 5,000 rows.")
-    plt.figure(figsize=(9, 4))
-    sns.scatterplot(data=sample, x=x_col, y=y_col, hue=hue, alpha=0.6)
-    drawn = True
+    if sample.empty:
+        st.info("There are no complete rows for the selected columns.")
+    else:
+        if chart_title:
+            st.write(chart_title)
+        st.scatter_chart(sample, x=x_col, y=y_col, color=hue)
+        plt.figure(figsize=(9, 4))
+        sns.scatterplot(data=sample, x=x_col, y=y_col, hue=hue, alpha=0.6)
+        drawn = True
 
 elif chart == "Line chart":
     x_col = st.selectbox("Line: x column", list(view.columns))
@@ -580,18 +604,21 @@ elif chart == "Correlation heatmap":
     else:
         st.info("Select at least two columns.")
 
+# Save the chart as a PNG after it has been drawn.
 if drawn:
     if chart_title:
         plt.title(chart_title)
     plt.tight_layout()
     buffer = BytesIO()
     plt.savefig(buffer, format="png", bbox_inches="tight")
-    st.pyplot(plt.gcf())
+    if chart != "Scatter plot":
+        st.pyplot(plt.gcf())
     st.download_button("Download this chart (PNG)", buffer.getvalue(),
                        file_name=chart.lower().replace(" ", "_") + ".png", mime="image/png")
 plt.close()
 
 st.divider()
+# 6. Start with a copy so the cleaned data is still available for download.
 st.header("6. Data Preprocessing", anchor="preprocessing")
 st.caption("These optional steps make a separate copy for export. Your cleaned data stays the same.")
 prep = data.copy()
@@ -617,11 +644,16 @@ with st.expander("Label encoding"):
     label_cols = st.multiselect("Label Encoding: columns", prep_text_cols)
     for col in label_cols:
         encoder = LabelEncoder()
-        prep[col] = encoder.fit_transform([str(v) for v in prep[col]])
+        # Give codes to the answers and leave blanks empty.
+        answers = prep[col].dropna()
+        if answers.empty:
+            st.warning(f"{col} has no values to encode.")
+            continue
+        codes = encoder.fit_transform(answers.astype(str))
+        prep[col] = pd.Series(codes, index=answers.index, dtype="Int64")
         if st.checkbox("Show the label mapping of " + col):
             st.write(pd.DataFrame({"text": encoder.classes_, "number": range(len(encoder.classes_))}))
-    if label_cols:
-        prep_log.append("Label Encoding: " + ", ".join(label_cols))
+        prep_log.append("Label Encoding: " + col)
 
 with st.expander("One-hot encoding"):
     st.caption("Make a separate 0 or 1 column for each category.")
@@ -673,6 +705,7 @@ with st.expander("Scale numbers"):
 show_result("Preprocessed data", prep, prep_log)
 
 st.divider()
+# 7. Offer both data files and the optional analysis report.
 st.header("7. Export & Download", anchor="export")
 file_type = st.radio("File type", ["Not now", "CSV", "Excel"], horizontal=True)
 for name, frame in [("Cleaned", data), ("Preprocessed", prep)]:
@@ -705,6 +738,7 @@ if st.checkbox("Create the analysis report (text and PDF)"):
         f"Missing cells in the cleaned data: {data.isna().sum().sum()}",
         f"Duplicate rows in the cleaned data: {data.duplicated().sum()}",
     ]
+    # The text and PDF reports use the same results.
     sections = [
         ("Overview", overview),
         ("Data quality report (original data)", quality_table),
@@ -741,69 +775,13 @@ if st.checkbox("Create the analysis report (text and PDF)"):
 
     sections.append(("Preprocessing operations", prep_log or ["No preprocessing operation was selected."]))
 
-    # Build both downloads from the same sections.
-    text_report = "DATA ANALYSIS REPORT\n"
-    styles = getSampleStyleSheet()
-    styles["BodyText"].fontSize = 8
-    styles["BodyText"].leading = 10
-    story = [Paragraph("Data Analysis Report", styles["Title"])]
-    for title, content in sections:
-        text_report += "\n" + title.upper() + "\n"
-        story.append(Paragraph(escape(title), styles["Heading2"]))
-        if isinstance(content, pd.DataFrame):
-            text_report += content.to_string(index=False) + "\n"
-            rows = [list(content.columns)] + content.values.tolist()
-            width = 470 / len(content.columns)
-            rows = [[Paragraph(escape(str(cell)), styles["BodyText"]) for cell in row] for row in rows]
-            table = Table(rows, colWidths=[width] * len(content.columns), repeatRows=1, splitInRow=1)
-            table.setStyle(TableStyle([
-                ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]))
-            story.append(table)
-        else:
-            for line in content:
-                text_report += "- " + line + "\n"
-                story.append(Paragraph(escape(line), styles["Normal"]))
-
-    def add_chart(title):
-        plt.title(title)
-        plt.tight_layout()
-        image_buffer = BytesIO()
-        plt.savefig(image_buffer, format="png", dpi=110)
-        plt.close()
-        image_buffer.seek(0)
-        story.append(Spacer(1, 12))
-        story.append(Image(image_buffer, width=420, height=300, kind="proportional"))
-
-    if with_missing_chart:
-        top = (data.isna().mean() * 100).sort_values(ascending=False).head(10)
-        plt.figure(figsize=(8, 5))
-        draw_bars(top)
-        add_chart("Missing values (%), top 10 columns")
-
-    for col in num_cols[:n_hist]:
-        plt.figure(figsize=(7, 4))
-        plt.hist(data[col].dropna(), bins=30)
-        add_chart("Histogram of " + col)
-
-    for col in cat_cols[:n_bars]:
-        plt.figure(figsize=(8, 6))
-        draw_bars(data[col].value_counts().head(10))
-        add_chart("Most frequent values of " + col)
-
-    if with_heatmap and len(num_cols) >= 2:
-        plt.figure(figsize=(8, 6))
-        sns.heatmap(report_corr.round(2), annot=len(report_corr) <= 12, cmap="coolwarm", vmin=-1, vmax=1)
-        add_chart("Correlation heatmap")
-
-    pdf_buffer = BytesIO()
-    SimpleDocTemplate(pdf_buffer, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=40, bottomMargin=40,
-                      title="Data Analysis Report").build(story)
+    heatmap = report_corr if with_heatmap and len(num_cols) >= 2 else pd.DataFrame()
+    text_report, pdf_report = build_reports(
+        sections, data, num_cols[:n_hist], cat_cols[:n_bars], with_missing_chart, heatmap
+    )
 
     d1, d2 = st.columns(2)
-    d1.download_button("Download the report (PDF)", pdf_buffer.getvalue(),
+    d1.download_button("Download the report (PDF)", pdf_report,
                        file_name="analysis_report.pdf", mime="application/pdf")
     d2.download_button("Download the report (text)", text_report.encode("utf-8"),
                        file_name="analysis_report.txt", mime="text/plain")
