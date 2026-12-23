@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import streamlit as st
-from sklearn.preprocessing import LabelEncoder, MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from report import build_reports, draw_bars
 
@@ -62,21 +62,27 @@ def handle_missing(frame, columns, method, log):
     filled = []
     for col in columns:
         values = frame[col]
-        if not values.isna().any():
+        missing = values.isna()
+        if not missing.any():
             continue
         if method == "Fill with 0":
-            frame[col] = values.fillna(0)
+            fill_value = 0
         elif method == "Fill with 'Unknown'":
-            frame[col] = values.astype(object).fillna("Unknown")
-        elif values.isna().all():
+            values = values.astype(object)
+            fill_value = "Unknown"
+        elif missing.all():
             st.warning(f"{col} is empty. Choose a fixed value or drop the column.")
             continue
         elif method == "Fill with mean":
-            frame[col] = values.fillna(values.mean())
+            fill_value = values.mean()
         elif method == "Fill with median":
-            frame[col] = values.fillna(values.median())
+            fill_value = values.median()
         elif method == "Fill with mode":
-            frame[col] = values.fillna(values.mode().iloc[0])
+            fill_value = values.mode().iloc[0]
+        else:
+            continue
+
+        frame[col] = values.fillna(fill_value)
         filled.append(col)
     if filled:
         log.append(method + " in " + ", ".join(filled))
@@ -96,23 +102,11 @@ def show_result(name, frame, changes):
 def summary_statistics(frame, columns):
     rows = []
     for col in columns:
-        x = frame[col].dropna()
-        mode = x.mode().iloc[0] if not x.empty else np.nan
-        rows.append([col, len(x), x.mean(), x.median(), mode, x.std(), x.min(), x.max()])
+        answers = frame[col].dropna()
+        mode = answers.mode().iloc[0] if not answers.empty else np.nan
+        rows.append([col, len(answers), answers.mean(), answers.median(), mode,
+                     answers.std(), answers.min(), answers.max()])
     return pd.DataFrame(rows, columns=["column", "count", "mean", "median", "mode", "std", "min", "max"])
-
-
-def strongest_pairs(corr):
-    # List each pair once and skip comparisons of a column with itself.
-    rows = []
-    for i in range(len(corr.columns)):
-        for j in range(i + 1, len(corr.columns)):
-            value = corr.iloc[i, j]
-            if pd.notna(value):
-                rows.append([corr.columns[i], corr.columns[j], value])
-    pairs = pd.DataFrame(rows, columns=["column 1", "column 2", "correlation"])
-    pairs["strength"] = pairs["correlation"].abs()
-    return pairs.sort_values("strength", ascending=False).head(10).drop(columns="strength")
 
 
 # Page setup and file upload
@@ -208,9 +202,14 @@ cleaning_log = []
 outlier_table = pd.DataFrame()
 
 with st.expander("Check missing values"):
-    missing = pd.DataFrame({"missing": data.isna().sum(), "percent": (data.isna().mean() * 100).round(1)})
+    blanks = data.isna()
+    missing_counts = blanks.sum()
+    missing = pd.DataFrame({
+        "missing": missing_counts,
+        "percent": (blanks.mean() * 100).round(1),
+    })
     missing = missing[missing["missing"] > 0].sort_values("percent", ascending=False)
-    st.write("Missing cells:", int(data.isna().sum().sum()), "| columns with missing values:", len(missing))
+    st.write("Missing cells:", int(missing_counts.sum()), "| columns with missing values:", len(missing))
     if not missing.empty:
         st.write(missing)
 
@@ -230,7 +229,8 @@ with st.expander("Clean text and spelling"):
         fake_values = [x.strip().lower() for x in fake_text.split(",")]
         replaced = 0
         for col in text_cols:
-            is_fake = data[col].astype(str).str.strip().str.lower().isin(fake_values)
+            stripped = data[col].astype(str).str.strip()
+            is_fake = stripped.str.lower().isin(fake_values)
             replaced += is_fake.sum()
             data.loc[is_fake, col] = np.nan
         st.write("Values replaced with NaN:", int(replaced))
@@ -249,8 +249,9 @@ with st.expander("Clean text and spelling"):
             # Keep the version that appears most often.
             preferred = {}
             for word in values.value_counts().index:
-                if word.lower() not in preferred:
-                    preferred[word.lower()] = word
+                lowercase = word.lower()
+                if lowercase not in preferred:
+                    preferred[lowercase] = word
             data[col] = values.str.lower().map(preferred)
         cleaning_log.append(f"Standardized capitalization in {len(case_cols)} columns")
 
@@ -260,7 +261,7 @@ with st.expander("Find and remove duplicate rows"):
     duplicates = int(data.duplicated(subset=subset).sum())
     st.write("Duplicate rows found:", duplicates)
     if st.checkbox("Remove duplicate rows"):
-        data = data.drop_duplicates(subset=subset, ignore_index=True)
+        data = data.drop_duplicates(subset=subset).reset_index(drop=True)
         st.write("Rows removed:", duplicates)
         cleaning_log.append(f"Removed {duplicates} duplicate rows")
 
@@ -271,7 +272,8 @@ with st.expander("Change column types"):
     if convert_cols and st.checkbox("Convert the selected columns"):
         for col in convert_cols:
             if convert_to == "Number":
-                data[col] = pd.to_numeric(data[col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+                numbers = pd.to_numeric(data[col], errors="coerce")
+                data[col] = numbers.replace([np.inf, -np.inf], np.nan)
             elif convert_to == "Text":
                 data[col] = data[col].dropna().astype(str)
             elif convert_to == "Date":
@@ -323,22 +325,10 @@ with st.expander("Find outliers using IQR"):
                 data = data[~remove_rows].reset_index(drop=True)
             cleaning_log.append(f"{outlier_action} (IQR x {k})")
 
-        if st.checkbox("Set values outside a range to NaN (impossible values)"):
-            range_col = st.selectbox("Column to check", num_cols)
-            if data[range_col].notna().any():
-                min_allowed = st.number_input("Minimum allowed value", value=float(data[range_col].min()))
-                max_allowed = st.number_input("Maximum allowed value", value=float(data[range_col].max()))
-                outside = (data[range_col] < min_allowed) | (data[range_col] > max_allowed)
-                if min_allowed > max_allowed:
-                    st.warning("The minimum cannot exceed the maximum.")
-                else:
-                    data.loc[outside, range_col] = np.nan
-                    st.write("Values set to NaN:", int(outside.sum()))
-                    cleaning_log.append(f"Set {range_col} outside {min_allowed} to {max_allowed} to NaN")
-
 with st.expander("Handle missing values"):
     max_missing = st.slider("Drop columns missing more than this percentage (100 keeps all)", 0, 100, 100)
-    too_many = [c for c in data.columns if data[c].isna().mean() * 100 > max_missing]
+    missing_percent = data.isna().mean() * 100
+    too_many = missing_percent[missing_percent > max_missing].index.tolist()
     if len(too_many) == len(data.columns):
         st.warning("This would remove every column. Increase the percentage. All columns were kept.")
     elif too_many:
@@ -400,20 +390,16 @@ with st.expander("Summary statistics"):
 with st.expander("Frequency distribution"):
     freq_col = st.selectbox("Column for the frequency table", list(view.columns))
     top_n = st.slider("Show the top (most frequent values)", 5, 50, 10)
-    if freq_col in num_cols and view[freq_col].nunique() > 20:
+    answers = view[freq_col]
+    if freq_col in num_cols and answers.nunique() > 20:
         bins = st.slider("Number of intervals", 3, 30, 10)
-        counts = pd.cut(view[freq_col], bins=bins).value_counts().sort_index()
+        intervals = pd.cut(answers, bins=bins)
+        counts = intervals.value_counts().sort_index()
     else:
-        counts = view[freq_col].value_counts(dropna=False).head(top_n)
-    counts.index = [str(i) for i in counts.index]
-    st.write(pd.DataFrame({"count": counts, "percent": (counts / len(view) * 100).round(2)}))
-    if st.checkbox("Show a bar chart of the frequencies"):
-        plt.figure(figsize=(9, max(4, len(counts) * 0.6)))
-        draw_bars(counts)
-        plt.title(freq_col)
-        plt.tight_layout()
-        st.pyplot(plt.gcf())
-        plt.close()
+        counts = answers.value_counts(dropna=False).head(top_n)
+    counts.index = [str(value) for value in counts.index]
+    percentages = (counts / len(view) * 100).round(2)
+    st.write(pd.DataFrame({"count": counts, "percent": percentages}))
 
 with st.expander("Group by and summarize"):
     group_cols = st.multiselect("Group by", list(view.columns), default=cat_cols[:1])
@@ -437,8 +423,6 @@ with st.expander("Correlation"):
         if len(corr_cols) >= 2:
             corr = view[corr_cols].corr(method=corr_method)
             st.write(corr.round(2))
-            st.write("Strongest relationships")
-            st.write(strongest_pairs(corr).round(2))
 
 with st.expander("Compare two columns"):
     col_a = st.selectbox("First column", list(view.columns), key="relation_a")
@@ -448,20 +432,22 @@ with st.expander("Compare two columns"):
         st.info("Select two different columns.")
     elif col_a in num_cols and col_b in num_cols:
         pair = view[[col_a, col_b]].dropna()
-        st.write("Rows used:", len(pair), "| Pearson:", round(pair[col_a].corr(pair[col_b]), 3),
-                 "| Spearman:", round(pair[col_a].corr(pair[col_b], method="spearman"), 3))
+        pearson = pair[col_a].corr(pair[col_b], method="pearson")
+        spearman = pair[col_a].corr(pair[col_b], method="spearman")
+        st.write("Rows used:", len(pair), "| Pearson:", round(pearson, 3), "| Spearman:", round(spearman, 3))
     elif col_a in num_cols or col_b in num_cols:
         num_col = col_a if col_a in num_cols else col_b
         cat_col = col_b if col_a in num_cols else col_a
-        top = view[cat_col].value_counts().head(15).index
-        small = view[view[cat_col].isin(top)]
+        top_categories = view[cat_col].value_counts().head(15).index
+        selected_rows = view[view[cat_col].isin(top_categories)]
+        grouped = selected_rows.groupby(cat_col)[num_col].agg(["count", "mean", "median", "std"])
         st.write("The 15 most frequent values of", cat_col)
-        st.write(small.groupby(cat_col)[num_col].agg(["count", "mean", "median", "std"]).round(3))
+        st.write(grouped.round(3))
     else:
         top_a = view[col_a].value_counts().head(10).index
         top_b = view[col_b].value_counts().head(10).index
-        small = view[view[col_a].isin(top_a) & view[col_b].isin(top_b)]
-        cross = pd.crosstab(small[col_a], small[col_b])
+        selected_rows = view[view[col_a].isin(top_a) & view[col_b].isin(top_b)]
+        cross = pd.crosstab(selected_rows[col_a], selected_rows[col_b])
         st.write("Cross table (the 10 most frequent values of each column)")
         st.write(cross)
 
@@ -478,7 +464,6 @@ categories = [c for c in cat_cols if 2 <= view[c].nunique() <= 20]
 charts = ["Bar chart", "Histogram", "Pie chart", "Box plot", "Scatter plot", "Line chart", "Correlation heatmap"]
 default_chart = 0 if categories or not num_cols else 1
 chart = st.selectbox("Chart type", charts, index=default_chart)
-chart_title = st.text_input("Chart title (optional)")
 drawn = False
 
 if chart in ["Histogram", "Box plot", "Line chart"] and not num_cols:
@@ -565,8 +550,6 @@ elif chart == "Scatter plot":
     if sample.empty:
         st.info("There are no complete rows for the selected columns.")
     else:
-        if chart_title:
-            st.write(chart_title)
         st.scatter_chart(sample, x=x_col, y=y_col, color=hue)
         plt.figure(figsize=(9, 4))
         sns.scatterplot(data=sample, x=x_col, y=y_col, hue=hue, alpha=0.6)
@@ -606,8 +589,6 @@ elif chart == "Correlation heatmap":
 
 # Save the chart as a PNG after it has been drawn.
 if drawn:
-    if chart_title:
-        plt.title(chart_title)
     plt.tight_layout()
     buffer = BytesIO()
     plt.savefig(buffer, format="png", bbox_inches="tight")
@@ -643,16 +624,16 @@ with st.expander("Label encoding"):
     st.caption("Give each different value a number, starting at 0.")
     label_cols = st.multiselect("Label Encoding: columns", prep_text_cols)
     for col in label_cols:
-        encoder = LabelEncoder()
-        # Give codes to the answers and leave blanks empty.
-        answers = prep[col].dropna()
+        answers = prep[col].dropna().astype(str)
         if answers.empty:
             st.warning(f"{col} has no values to encode.")
             continue
-        codes = encoder.fit_transform(answers.astype(str))
-        prep[col] = pd.Series(codes, index=answers.index, dtype="Int64")
+        labels = sorted(answers.unique())
+        mapping = {label: number for number, label in enumerate(labels)}
+        # The row index puts the codes back on the matching rows and preserves blanks.
+        prep[col] = answers.map(mapping).astype("Int64")
         if st.checkbox("Show the label mapping of " + col):
-            st.write(pd.DataFrame({"text": encoder.classes_, "number": range(len(encoder.classes_))}))
+            st.write(pd.DataFrame({"text": labels, "number": range(len(labels))}))
         prep_log.append("Label Encoding: " + col)
 
 with st.expander("One-hot encoding"):
@@ -771,7 +752,7 @@ if st.checkbox("Create the analysis report (text and PDF)"):
 
     if len(num_cols) >= 2:
         report_corr = data[num_cols[:15]].corr()
-        sections.append(("Strongest correlations", strongest_pairs(report_corr).round(3)))
+        sections.append(("Correlation matrix", report_corr.round(3).reset_index(names="")))
 
     sections.append(("Preprocessing operations", prep_log or ["No preprocessing operation was selected."]))
 
