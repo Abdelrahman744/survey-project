@@ -37,4 +37,4 @@ Run `jupyter notebook` in the project folder and open notebooks 1 through 4 in o
 | `1_data_cleaning.ipynb` | Cleans the original survey and saves `data_cleaned.csv` |
 | `dealWithNa.ipynb` | Handles missing answers and saves `data_filled.csv` |
 | `3_categorical.ipynb` | Turns categories into numbers and saves `data_encoded.csv` |
-| `4_analysis.ipynb` | Answers the 22 survey questions using the original and cleaned data |
+| `analysis.ipynb` | Answers the 22 survey questions using the original and cleaned data |
