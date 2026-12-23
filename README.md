@@ -42,7 +42,7 @@ In a second terminal, open `so_survey_project`. On Windows run `.\.venv\Scripts\
 | Notebook | What it produces |
 |---|---|
 | [1. Cleaning](so_survey_project/1_data_cleaning.ipynb) | 10,000 responses and 23 columns in `data_cleaned.csv` |
-| [2. Missing values](so_survey_project/2_dealWithNa.ipynb) | A separate 19-column copy in `data_filled.csv` |
+| [2. Missing values](so_survey_project/dealWithNa.ipynb) | A separate 19-column copy in `data_filled.csv` |
 | [3. Encoding](so_survey_project/3_categorical.ipynb) | 94 numeric features in `data_encoded.csv` |
 | [4. Analysis](so_survey_project/4_analysis.ipynb) | Tables, charts and answers based on the original and cleaned files |
 
